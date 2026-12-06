@@ -1,18 +1,25 @@
 #!/bin/bash
 # One-time (re-runnable) host setup for drover-web. Run as root:
 #
-#   sudo bash deploy/setup.sh <domain> <ci-key.pub> [people-keys.pub]
+#   sudo bash deploy/setup.sh [--export-key export.pub] <domain> <ci-key.pub> [people-keys.pub]
 #
 # Creates the unprivileged `drover` user (no sudo group, no docker group) and
 # lets it run exactly three root-owned commands: drover-web-deploy,
 # drover-web-logs and drover-waitlist-export. The CI key is forced to run the
-# deploy and nothing else; any keys in people-keys.pub get a normal shell as
-# drover. authorized_keys is rewritten from the arguments on every run. Also
-# generates the waitlist database credentials on the first run.
+# deploy and nothing else, and the export key (for the Export waitlist workflow)
+# to run drover-waitlist-export and nothing else; any keys in people-keys.pub get
+# a normal shell as drover. authorized_keys is rewritten from the arguments on
+# every run, so pass every key each time. Also generates the waitlist database
+# credentials on the first run.
 set -euo pipefail
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
-[ $# -ge 2 ] || { sed -n '2,11p' "$0" >&2; exit 2; }
+EXPORT_PUB=
+if [ "${1:-}" = --export-key ]; then
+  EXPORT_PUB=${2:?--export-key needs a file}
+  shift 2
+fi
+[ $# -ge 2 ] || { sed -n '2,13p' "$0" >&2; exit 2; }
 
 DOMAIN=$1
 CI_PUB=$2
@@ -23,6 +30,7 @@ REPO=https://github.com/Antonykibet/drover-web.git
 [[ $DOMAIN =~ ^[A-Za-z0-9.-]+$ ]] || { echo "bad domain: $DOMAIN" >&2; exit 1; }
 ssh-keygen -lf "$CI_PUB" >/dev/null
 [ -z "$PEOPLE_PUB" ] || ssh-keygen -lf "$PEOPLE_PUB" >/dev/null
+[ -z "$EXPORT_PUB" ] || ssh-keygen -lf "$EXPORT_PUB" >/dev/null
 
 # User: no extra groups, no password (key-only).
 id drover >/dev/null 2>&1 || useradd --create-home --shell /bin/bash drover
@@ -65,13 +73,14 @@ rm -f "$tmp"
 install -d -m 755 -o root -g root /home/drover/.ssh
 {
   printf 'restrict,command="sudo -n /usr/local/bin/drover-web-deploy" %s\n' "$(cat "$CI_PUB")"
+  [ -z "$EXPORT_PUB" ] || printf 'restrict,command="sudo -n /usr/local/bin/drover-waitlist-export" %s\n' "$(cat "$EXPORT_PUB")"
   [ -z "$PEOPLE_PUB" ] || grep -E '^(ssh-|ecdsa-|sk-)' "$PEOPLE_PUB"
 } > /home/drover/.ssh/authorized_keys
 chown root:root /home/drover/.ssh/authorized_keys
 chmod 644 /home/drover/.ssh/authorized_keys
 
 # sshd must let drover in.
-if sshd -T | grep -qiE '^allow(users|groups) '; then
+if grep -qiE '^allow(users|groups) ' < <(sshd -T); then
   echo "WARNING: sshd has AllowUsers/AllowGroups; add drover there:" >&2
   sshd -T | grep -iE '^allow(users|groups) ' >&2
 fi

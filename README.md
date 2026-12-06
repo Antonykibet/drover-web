@@ -45,7 +45,11 @@ from one visitor in 10 minutes.
 - **Bots**: a hidden `website` field; anything in it gets a `204` and is dropped.
 - **Privacy**: addresses never go to the logs, and visitor IPs only key the
   in-memory rate limit, never stored.
-- **Reading the list**: `ssh drover@<host> sudo drover-waitlist-export > waitlist.csv`.
+- **Reading the list**: run the *Export waitlist* workflow (Actions tab, or
+  `gh workflow run export-waitlist.yml`), then `gh run download -n waitlist` and
+  `age -d -i <your age key> waitlist.csv.age > waitlist.csv`. The CSV is encrypted
+  on the runner to `WAITLIST_AGE_RECIPIENT` and never logged; the artifact expires
+  after a day. With a shell as `drover`: `sudo drover-waitlist-export > waitlist.csv`.
 
 ## Deployment
 
@@ -90,12 +94,16 @@ As the admin user, make a key for CI and run the setup as root:
 
 ```sh
 ssh-keygen -t ed25519 -N '' -C gh-actions-deploy@drover-web -f ~/.ssh/drover_web_deploy
-sudo bash deploy/setup.sh <domain> ~/.ssh/drover_web_deploy.pub [people.pub]
+sudo bash deploy/setup.sh --export-key ~/.ssh/drover_web_export.pub \
+  <domain> ~/.ssh/drover_web_deploy.pub [people.pub]
 ```
 
 `people.pub` holds the public keys that get a shell as `drover`. The setup is
 re-runnable and rewrites `drover`'s `authorized_keys` from its arguments each
-time. Put the private key in the `VM_SSH_KEY` secret, and point `A` records for
+time, so pass every key on every run. Put the deploy private key in the
+`VM_SSH_KEY` secret and the export one in `VM_EXPORT_SSH_KEY`: the VM forces the
+first to run the deploy and the second to run the export, whatever command is
+sent. Point `A` records for
 the domain and `www.` at the VM before the first deploy.
 
 ## Notes
