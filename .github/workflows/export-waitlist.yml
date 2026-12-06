@@ -2,7 +2,9 @@
 # and uploads it as a short-lived artifact. The repo is public, so the CSV is
 # never written or logged in plain text.
 #
-# Needs: secrets VM_HOST, VM_USER, VM_SSH_KEY; variable WAITLIST_AGE_RECIPIENT.
+# Needs: secrets VM_HOST, VM_USER, VM_EXPORT_SSH_KEY; variable WAITLIST_AGE_RECIPIENT.
+# VM_EXPORT_SSH_KEY is not the deploy key: the VM forces it to run
+# drover-waitlist-export and nothing else (deploy/setup.sh --export-key).
 # Use:   gh workflow run export-waitlist.yml
 #        gh run download -n waitlist
 #        age -d -i ~/.config/drover/waitlist.key waitlist.csv.age > waitlist.csv
@@ -19,7 +21,7 @@ jobs:
     steps:
       - name: Pull CSV from VM and encrypt it
         env:
-          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          SSH_KEY: ${{ secrets.VM_EXPORT_SSH_KEY }}
           HOST: ${{ secrets.VM_HOST }}
           SSH_USER: ${{ secrets.VM_USER }}
           RECIPIENT: ${{ vars.WAITLIST_AGE_RECIPIENT }}
@@ -29,8 +31,18 @@ jobs:
           sudo apt-get install -y age >/dev/null
           install -m 600 /dev/null key
           printf '%s\n' "$SSH_KEY" > key
-          ssh -i key -o StrictHostKeyChecking=accept-new "$SSH_USER@$HOST" \
-            'sudo -n drover-waitlist-export' | age -r "$RECIPIENT" > waitlist.csv.age
+          # The VM ignores the command sent and runs the export. The awk check fails
+          # the job unless the output is the CSV (a deploy log would also encrypt
+          # to a non-empty file), and logs only the row count, never a row.
+          ssh -i key -o StrictHostKeyChecking=accept-new "$SSH_USER@$HOST" export \
+            | awk -v want='email,size,tool,created_at' '
+                NR == 1 && $0 != want { bad = 1 }
+                { print }
+                END {
+                  if (NR == 0 || bad) { print "output is not the waitlist CSV" > "/dev/stderr"; exit 1 }
+                  printf "exported %d sign-ups\n", NR - 1 > "/dev/stderr"
+                }' \
+            | age -r "$RECIPIENT" > waitlist.csv.age
           rm -f key
           test -s waitlist.csv.age
 
